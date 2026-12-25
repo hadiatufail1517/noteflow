@@ -41,15 +41,11 @@ services:
   frontend:
     build: ./frontend
     ports: ["8081:8080"]
-    networks:
-      default:
-        ipv4_address: 172.30.240.10
     depends_on: [identity, notes]
   selenium:
     image: selenium/standalone-chrome:4.27.0
     shm_size: 2gb
     depends_on: [frontend]
-    extra_hosts: ["frontend:172.30.240.10"]
     profiles: ["e2e"]
   functional:
     image: python:3.12-slim
@@ -65,8 +61,3 @@ services:
     profiles: ["e2e"]
 volumes:
   postgres_data:
-networks:
-  default:
-    ipam:
-      config:
-        - subnet: 172.30.240.0/24
