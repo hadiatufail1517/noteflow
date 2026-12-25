@@ -1,0 +1,222 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: prometheus, namespace: noteflow-monitoring }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: kube-state-metrics, namespace: noteflow-monitoring }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: noteflow-kube-state-metrics }
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, endpoints, namespaces, nodes, pods, services, persistentvolumeclaims, persistentvolumes, replicationcontrollers, resourcequotas]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [daemonsets, deployments, replicasets, statefulsets]
+    verbs: [list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: noteflow-kube-state-metrics }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: noteflow-kube-state-metrics }
+subjects: [{ kind: ServiceAccount, name: kube-state-metrics, namespace: noteflow-monitoring }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: noteflow-prometheus }
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, endpoints, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes/metrics, nodes/proxy]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: noteflow-prometheus }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: noteflow-prometheus }
+subjects: [{ kind: ServiceAccount, name: prometheus, namespace: noteflow-monitoring }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: prometheus-config, namespace: noteflow-monitoring }
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+    scrape_configs:
+      - job_name: prometheus
+        static_configs: [{ targets: ["localhost:9090"] }]
+      - job_name: noteflow-pods
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: { names: [noteflow] }
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: "true"
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            target_label: app
+      - job_name: kubelet-cadvisor
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        tls_config: { insecure_skip_verify: true }
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - target_label: __address__
+            replacement: kubernetes.default.svc:443
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: __metrics_path__
+            replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor
+      - job_name: kube-state-metrics
+        static_configs: [{ targets: ["kube-state-metrics.noteflow-monitoring.svc.cluster.local:8080"] }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: prometheus, namespace: noteflow-monitoring }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: prometheus } }
+  template:
+    metadata: { labels: { app: prometheus } }
+    spec:
+      serviceAccountName: prometheus
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v2.55.1
+          args: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--web.enable-lifecycle"]
+          ports: [{ name: http, containerPort: 9090 }]
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: 500m, memory: 768Mi } }
+          volumeMounts:
+            - { name: config, mountPath: /etc/prometheus }
+            - { name: data, mountPath: /prometheus }
+      volumes:
+        - { name: config, configMap: { name: prometheus-config } }
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: prometheus, namespace: noteflow-monitoring }
+spec:
+  type: NodePort
+  selector: { app: prometheus }
+  ports: [{ name: http, port: 9090, targetPort: 9090, nodePort: 30090 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: kube-state-metrics, namespace: noteflow-monitoring }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: kube-state-metrics } }
+  template:
+    metadata: { labels: { app: kube-state-metrics } }
+    spec:
+      serviceAccountName: kube-state-metrics
+      containers:
+        - name: kube-state-metrics
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.13.0
+          ports: [{ name: http, containerPort: 8080 }]
+          resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { cpu: 250m, memory: 256Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: kube-state-metrics, namespace: noteflow-monitoring }
+spec:
+  selector: { app: kube-state-metrics }
+  ports: [{ name: http, port: 8080, targetPort: http }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: grafana-datasources, namespace: noteflow-monitoring }
+data:
+  datasource.yml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus:9090
+        isDefault: true
+        editable: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: grafana-dashboard-provider, namespace: noteflow-monitoring }
+data:
+  provider.yml: |
+    apiVersion: 1
+    providers:
+      - name: Noteflow
+        orgId: 1
+        folder: Noteflow
+        type: file
+        disableDeletion: false
+        editable: true
+        options: { path: /var/lib/grafana/dashboards }
+  noteflow-dashboard.json: |
+    {
+      "title":"Noteflow Kubernetes and API","uid":"noteflow-overview","schemaVersion":39,"version":1,"refresh":"15s","time":{"from":"now-30m","to":"now"},
+      "panels":[
+        {"id":1,"type":"timeseries","title":"API request rate","gridPos":{"x":0,"y":0,"w":8,"h":8},"targets":[{"expr":"sum by (service) (rate(noteflow_http_requests_total[5m]))","legendFormat":"{{service}}"}]},
+        {"id":2,"type":"timeseries","title":"API p95 response time","gridPos":{"x":8,"y":0,"w":8,"h":8},"targets":[{"expr":"histogram_quantile(0.95, sum by (le,service) (rate(noteflow_http_request_duration_seconds_bucket[5m])))","legendFormat":"{{service}}"}]},
+        {"id":3,"type":"timeseries","title":"API process memory","gridPos":{"x":16,"y":0,"w":8,"h":8},"targets":[{"expr":"noteflow_process_resident_memory_bytes","legendFormat":"{{service}}"}]},
+        {"id":4,"type":"timeseries","title":"Ready application replicas","gridPos":{"x":0,"y":8,"w":8,"h":8},"targets":[{"expr":"kube_deployment_status_replicas_available{namespace=\"noteflow\"}","legendFormat":"{{deployment}}"}]},
+        {"id":5,"type":"timeseries","title":"Container restarts","gridPos":{"x":8,"y":8,"w":8,"h":8},"targets":[{"expr":"sum by (pod) (kube_pod_container_status_restarts_total{namespace=\"noteflow\"})","legendFormat":"{{pod}}"}]},
+        {"id":6,"type":"timeseries","title":"Pod CPU usage","gridPos":{"x":16,"y":8,"w":8,"h":8},"targets":[{"expr":"sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"noteflow\",container!=\"\"}[5m]))","legendFormat":"{{pod}}"}]},
+        {"id":7,"type":"timeseries","title":"Pod memory usage","gridPos":{"x":0,"y":16,"w":12,"h":8},"targets":[{"expr":"sum by (pod) (container_memory_working_set_bytes{namespace=\"noteflow\",container!=\"\"})","legendFormat":"{{pod}}"}]}
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: grafana, namespace: noteflow-monitoring }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: grafana } }
+  template:
+    metadata: { labels: { app: grafana } }
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.4.0
+          env:
+            - { name: GF_SECURITY_ADMIN_USER, value: admin }
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: grafana-admin, key: password } }
+            - { name: GF_USERS_ALLOW_SIGN_UP, value: "false" }
+          ports: [{ name: http, containerPort: 3000 }]
+          resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { cpu: 500m, memory: 512Mi } }
+          volumeMounts:
+            - { name: datasource, mountPath: /etc/grafana/provisioning/datasources }
+            - { name: provider, mountPath: /etc/grafana/provisioning/dashboards }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards }
+      volumes:
+        - { name: datasource, configMap: { name: grafana-datasources, items: [{ key: datasource.yml, path: datasource.yml }] } }
+        - { name: provider, configMap: { name: grafana-dashboard-provider, items: [{ key: provider.yml, path: provider.yml }] } }
+        - { name: dashboards, configMap: { name: grafana-dashboard-provider, items: [{ key: noteflow-dashboard.json, path: noteflow-dashboard.json }] } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: grafana, namespace: noteflow-monitoring }
+spec:
+  type: NodePort
+  selector: { app: grafana }
+  ports: [{ name: http, port: 3000, targetPort: http, nodePort: 30300 }]

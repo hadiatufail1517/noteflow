@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: noteflow-config
+  namespace: noteflow
+data:
+  POSTGRES_DB: noteflow
+  POSTGRES_USER: noteflow
+  DATABASE_SSL: "false"

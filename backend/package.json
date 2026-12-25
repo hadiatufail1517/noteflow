@@ -5,7 +5,10 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "start:identity": "SERVICE_ROLE=identity node service-server.js",
+    "start:notes": "SERVICE_ROLE=notes node service-server.js",
+    "test": "node scripts/run-unit-tests.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.11.5",

@@ -1,0 +1,6 @@
+node_modules
+database.sqlite
+database.sqlite-*
+.env
+.git
+test_*.js

@@ -1,0 +1,94 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: noteflow-identity-api
+  namespace: noteflow
+spec:
+  selector: { app: noteflow-identity-api }
+  ports: [{ name: http, port: 5000, targetPort: 5000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: noteflow-identity-api
+  namespace: noteflow
+spec:
+  replicas: 1
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: noteflow-identity-api } }
+  template:
+    metadata:
+      labels: { app: noteflow-identity-api, metrics: enabled }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/path: /metrics, prometheus.io/port: "5000" }
+    spec:
+      containers:
+        - name: identity-api
+          image: hadiatufail/noteflow-identity-api:latest
+          imagePullPolicy: Always
+          env:
+            - { name: SERVICE_ROLE, value: identity }
+            - { name: PORT, value: "5000" }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: noteflow-secrets, key: POSTGRES_PASSWORD } } }
+            - { name: DATABASE_URL, value: "postgres://noteflow:$(POSTGRES_PASSWORD)@postgres:5432/noteflow" }
+            - { name: DATABASE_SSL, valueFrom: { configMapKeyRef: { name: noteflow-config, key: DATABASE_SSL } } }
+            - { name: AUTH_SECRET, valueFrom: { secretKeyRef: { name: noteflow-secrets, key: AUTH_SECRET } } }
+          ports: [{ name: http, containerPort: 5000 }]
+          resources: { requests: { cpu: 100m, memory: 160Mi }, limits: { cpu: 500m, memory: 512Mi } }
+          readinessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 20, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 40, periodSeconds: 10 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: noteflow-notes-api
+  namespace: noteflow
+spec:
+  selector: { app: noteflow-notes-api }
+  ports: [{ name: http, port: 5000, targetPort: 5000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: noteflow-notes-api
+  namespace: noteflow
+spec:
+  replicas: 2
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: noteflow-notes-api } }
+  template:
+    metadata:
+      labels: { app: noteflow-notes-api, metrics: enabled }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/path: /metrics, prometheus.io/port: "5000" }
+    spec:
+      containers:
+        - name: notes-api
+          image: hadiatufail/noteflow-notes-api:latest
+          imagePullPolicy: Always
+          env:
+            - { name: SERVICE_ROLE, value: notes }
+            - { name: PORT, value: "5000" }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: noteflow-secrets, key: POSTGRES_PASSWORD } } }
+            - { name: DATABASE_URL, value: "postgres://noteflow:$(POSTGRES_PASSWORD)@postgres:5432/noteflow" }
+            - { name: DATABASE_SSL, valueFrom: { configMapKeyRef: { name: noteflow-config, key: DATABASE_SSL } } }
+            - { name: AUTH_SECRET, valueFrom: { secretKeyRef: { name: noteflow-secrets, key: AUTH_SECRET } } }
+            - { name: LLM_API_KEY, valueFrom: { secretKeyRef: { name: noteflow-secrets, key: LLM_API_KEY } } }
+          ports: [{ name: http, containerPort: 5000 }]
+          resources: { requests: { cpu: 150m, memory: 192Mi }, limits: { cpu: 700m, memory: 768Mi } }
+          readinessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 10, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 30, periodSeconds: 10 }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: noteflow-notes-api
+  namespace: noteflow
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: noteflow-notes-api }
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 60 } }
+  behavior:
+    scaleUp: { stabilizationWindowSeconds: 0, policies: [{ type: Percent, value: 100, periodSeconds: 30 }] }
+    scaleDown: { stabilizationWindowSeconds: 120, policies: [{ type: Pods, value: 1, periodSeconds: 60 }] }

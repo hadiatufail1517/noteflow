@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: noteflow
+  labels: { app.kubernetes.io/part-of: noteflow }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: noteflow-monitoring
+  labels: { app.kubernetes.io/part-of: noteflow }
