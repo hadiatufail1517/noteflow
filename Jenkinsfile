@@ -19,7 +19,7 @@ pipeline {
     stage('Functional tests') {
       steps {
         sh 'docker compose --profile e2e up -d postgres identity notes frontend selenium'
-        sh 'docker compose --profile e2e run --rm functional'
+        sh 'FRONTEND_IP=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}" "$(docker compose --profile e2e ps -q frontend)") && APP_URL="http://${FRONTEND_IP}:8080" docker compose --profile e2e run --rm functional'
       }
       post { always { archiveArtifacts allowEmptyArchive: true, artifacts: 'artifacts/**' } }
     }
