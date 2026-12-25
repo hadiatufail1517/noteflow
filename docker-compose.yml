@@ -45,7 +45,8 @@ services:
   selenium:
     image: selenium/standalone-chrome:4.27.0
     shm_size: 2gb
-    extra_hosts: ["host.docker.internal:host-gateway"]
+    network_mode: "service:frontend"
+    depends_on: [frontend]
     profiles: ["e2e"]
   functional:
     image: python:3.12-slim
@@ -53,10 +54,10 @@ services:
     volumes: ["./tests/functional:/tests:ro", "./artifacts:/artifacts"]
     command: ["sh", "-c", "pip install --quiet selenium && python smoke.py"]
     environment:
-      # The browser runs in the remote Selenium container. Route back through
-      # the host-published frontend port so the browser can resolve the app.
-      APP_URL: http://host.docker.internal:8081
-      SELENIUM_URL: http://selenium:4444/wd/hub
+      # Selenium shares the frontend network namespace, so the browser can use
+      # localhost while the functional runner reaches Grid via the frontend DNS.
+      APP_URL: http://localhost:8080
+      SELENIUM_URL: http://frontend:4444/wd/hub
     depends_on: [frontend, selenium]
     profiles: ["e2e"]
 volumes:
