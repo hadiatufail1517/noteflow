@@ -41,6 +41,9 @@ services:
   frontend:
     build: ./frontend
     ports: ["8081:8080"]
+    networks:
+      default:
+        ipv4_address: 172.30.240.10
     depends_on: [identity, notes]
   selenium:
     image: selenium/standalone-chrome:4.27.0
@@ -55,10 +58,16 @@ services:
     command: ["sh", "-c", "pip install --quiet selenium && python smoke.py"]
     environment:
       # Selenium shares the frontend network namespace, so the browser can use
-      # localhost while the functional runner reaches Grid via the frontend DNS.
+      # localhost while the functional runner uses an explicit Grid host entry.
       APP_URL: http://localhost:8080
-      SELENIUM_URL: http://frontend:4444/wd/hub
+      SELENIUM_URL: http://selenium:4444/wd/hub
+    extra_hosts: ["selenium:172.30.240.10"]
     depends_on: [frontend, selenium]
     profiles: ["e2e"]
 volumes:
   postgres_data:
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.240.0/24
