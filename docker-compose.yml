@@ -23,6 +23,9 @@ services:
       DATABASE_SSL: "false"
       AUTH_SECRET: ${AUTH_SECRET:-local-compose-secret-change-me}
     depends_on: { postgres: { condition: service_healthy } }
+    networks:
+      default:
+        aliases: [noteflow-identity-api]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
@@ -38,6 +41,9 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:-local-compose-secret-change-me}
       LLM_API_KEY: ${LLM_API_KEY:-}
     depends_on: { identity: { condition: service_healthy } }
+    networks:
+      default:
+        aliases: [noteflow-notes-api]
   frontend:
     build: ./frontend
     ports: ["8081:8080"]
