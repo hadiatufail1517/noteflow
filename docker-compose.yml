@@ -55,7 +55,7 @@ services:
     environment:
       # The browser container uses the frontend's fixed bridge IP. The runner
       # reaches Grid through Compose's selenium service name.
-      APP_URL: http://frontend:8080
+      APP_URL: ${APP_URL:-http://frontend:8080}
       SELENIUM_URL: http://selenium:4444/wd/hub
     depends_on: [frontend, selenium]
     profiles: ["e2e"]
