@@ -59,8 +59,7 @@ services:
     volumes: ["./tests/functional:/tests:ro", "./artifacts:/artifacts"]
     command: ["sh", "-c", "pip install --quiet selenium && python smoke.py"]
     environment:
-      # The browser container uses the frontend's fixed bridge IP. The runner
-      # reaches Grid through Compose's selenium service name.
+      # The remote browser reaches the frontend through its published host port.
       APP_URL: ${APP_URL:-http://host.docker.internal:8081}
       SELENIUM_URL: http://selenium:4444/wd/hub
     depends_on: [frontend, selenium]

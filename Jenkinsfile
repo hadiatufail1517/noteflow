@@ -55,6 +55,9 @@ pipeline {
     }
   }
   post {
-    always { sh 'docker compose --profile e2e down --remove-orphans || true' }
+    always {
+      sh 'docker compose --profile e2e ps -a; docker compose --profile e2e logs --no-color frontend || true'
+      sh 'docker compose --profile e2e down --remove-orphans || true'
+    }
   }
 }
