@@ -48,8 +48,8 @@ services:
   selenium:
     image: selenium/standalone-chrome:4.27.0
     shm_size: 2gb
-    network_mode: "service:frontend"
     depends_on: [frontend]
+    extra_hosts: ["frontend:172.30.240.10"]
     profiles: ["e2e"]
   functional:
     image: python:3.12-slim
@@ -57,11 +57,10 @@ services:
     volumes: ["./tests/functional:/tests:ro", "./artifacts:/artifacts"]
     command: ["sh", "-c", "pip install --quiet selenium && python smoke.py"]
     environment:
-      # Selenium shares the frontend network namespace, so the browser can use
-      # localhost while the functional runner uses an explicit Grid host entry.
-      APP_URL: http://localhost:8080
+      # The browser container uses the frontend's fixed bridge IP. The runner
+      # reaches Grid through Compose's selenium service name.
+      APP_URL: http://frontend:8080
       SELENIUM_URL: http://selenium:4444/wd/hub
-    extra_hosts: ["selenium:172.30.240.10"]
     depends_on: [frontend, selenium]
     profiles: ["e2e"]
 volumes:
