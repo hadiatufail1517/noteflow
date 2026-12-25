@@ -24,7 +24,6 @@ pipeline {
       post { always { archiveArtifacts allowEmptyArchive: true, artifacts: 'artifacts/**' } }
     }
     stage('Publish images') {
-      when { branch 'main' }
       steps {
         withCredentials([usernamePassword(credentialsId: 'dockerhub-noteflow', usernameVariable: 'DOCKERHUB_USER', passwordVariable: 'DOCKERHUB_TOKEN')]) {
           sh 'echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin'
@@ -38,7 +37,6 @@ pipeline {
       }
     }
     stage('Deploy to Minikube') {
-      when { branch 'main' }
       steps {
         sh 'kubectl apply -f k8s/00-namespaces.yaml'
         sh 'kubectl get secret noteflow-secrets -n noteflow'
