@@ -41,6 +41,7 @@ pipeline {
     stage('Deploy to Minikube') {
       when { branch 'main' }
       steps {
+        sh 'kubectl apply -f k8s/00-namespaces.yaml'
         sh 'kubectl get secret noteflow-secrets -n noteflow'
         sh 'kubectl get secret grafana-admin -n noteflow-monitoring'
         sh 'kubectl apply -f k8s/'
