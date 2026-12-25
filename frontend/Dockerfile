@@ -10,7 +10,6 @@ RUN npm run build
 FROM nginx:1.27-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/build /usr/share/nginx/html
-RUN chown -R nginx:nginx /var/cache/nginx /var/run /var/log/nginx /usr/share/nginx/html
+RUN chown -R nginx:nginx /var/cache/nginx /var/log/nginx /usr/share/nginx/html && chown nginx:nginx /run
 EXPOSE 8080
 USER nginx
-CMD ["nginx", "-g", "daemon off; pid /tmp/nginx.pid;"]
