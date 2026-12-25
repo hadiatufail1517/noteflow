@@ -13,7 +13,9 @@ services:
       retries: 20
   identity:
     build: ./backend
-    volumes: ["./backend/reports:/app/reports"]
+    # The image runs as the unprivileged node user. Keep test output in the
+    # container so it can create /app/reports without a root-owned host mount.
+    # Jenkins collects the JUnit XML through docker cp after the test run.
     environment:
       SERVICE_ROLE: identity
       PORT: 5000
