@@ -13,18 +13,7 @@ pipeline {
     stage('Build and unit tests') {
       steps {
         sh 'docker compose build identity notes frontend'
-        sh '''set +e
-docker compose run --name noteflow-unit-test --no-deps identity npm test
-test_status=$?
-mkdir -p backend/reports/unit
-docker cp noteflow-unit-test:/app/reports/unit/results.xml backend/reports/unit/results.xml 2>/dev/null || true
-docker rm noteflow-unit-test >/dev/null 2>&1 || true
-exit "$test_status"'''
-      }
-      post {
-        always {
-          junit allowEmptyResults: true, testResults: 'backend/reports/unit/results.xml'
-        }
+        sh 'docker compose run --rm --no-deps identity npm test'
       }
     }
     stage('Functional tests') {
