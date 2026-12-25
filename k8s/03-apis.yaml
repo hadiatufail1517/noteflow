@@ -24,7 +24,7 @@ spec:
       containers:
         - name: identity-api
           image: hadiatufail/noteflow-identity-api:latest
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           env:
             - { name: SERVICE_ROLE, value: identity }
             - { name: PORT, value: "5000" }
@@ -63,7 +63,7 @@ spec:
       containers:
         - name: notes-api
           image: hadiatufail/noteflow-notes-api:latest
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           env:
             - { name: SERVICE_ROLE, value: notes }
             - { name: PORT, value: "5000" }
