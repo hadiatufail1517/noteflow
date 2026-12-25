@@ -25,3 +25,6 @@ yarn-error.log*
 artifacts/
 reports/
 *.log
+
+__pycache__/
+*.py[cod]
