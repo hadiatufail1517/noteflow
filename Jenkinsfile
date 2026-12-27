@@ -1,9 +1,9 @@
 pipeline {
   agent any
-  options { timestamps(); disableConcurrentBuilds() }
+  options { skipDefaultCheckout(true); timestamps(); disableConcurrentBuilds() }
   triggers { githubPush() }
   parameters {
-    string(name: 'REPOSITORY', defaultValue: '', description: 'Docker Hub namespace/noteflow')
+    string(name: 'REPOSITORY', defaultValue: 'hadiatufail/noteflow', description: 'Docker Hub namespace/noteflow')
     booleanParam(name: 'CLEANUP', defaultValue: false, description: 'Delete disposable lab namespaces and data after verification')
     string(name: 'VERIFY_MINUTES', defaultValue: '30')
   }
@@ -11,6 +11,7 @@ pipeline {
   stages {
     stage('Code fetch') {
       steps {
+        deleteDir()
         checkout scm
         sh 'echo "$GIT_URL $GIT_BRANCH"; git status -sb; git rev-parse HEAD; mkdir -p artifacts'
       }
@@ -37,7 +38,7 @@ pipeline {
     stage('Functional tests') {
       steps {
         sh '''
-          docker compose --profile e2e up --wait postgres identity notes frontend selenium
+          docker compose --profile e2e up -d --wait postgres identity notes frontend selenium
           docker compose --profile e2e run --rm functional
         '''
       }
