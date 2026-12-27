@@ -1,24 +1,38 @@
 import os
+import uuid
 from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as ec
 
-app_url = os.getenv('APP_URL', 'http://localhost:8080')
-remote_url = os.getenv('SELENIUM_URL', 'http://localhost:4444/wd/hub')
-options = Options()
-options.add_argument('--headless=new')
-options.add_argument('--no-sandbox')
-options.add_argument('--disable-dev-shm-usage')
-driver = webdriver.Remote(command_executor=remote_url, options=options)
-try:
-    driver.set_window_size(1440, 900)
-    driver.get(app_url)
-    assert driver.title, 'React page title is empty'
-    assert driver.find_elements('tag name', 'body'), 'Application body did not render'
-    assert 'noteflow' in driver.page_source.lower() or 'note' in driver.page_source.lower(), 'Noteflow UI content was not found'
-    print(f'PASS: app loaded: title={driver.title!r}, url={driver.current_url}')
-except Exception:
-    os.makedirs('/artifacts', exist_ok=True)
-    driver.save_screenshot('/artifacts/selenium-failure.png')
-    raise
-finally:
-    driver.quit()
+
+def test_register_create_and_reload():
+    options = webdriver.ChromeOptions()
+    options.add_argument("--headless=new")
+    options.add_argument("--window-size=1440,1000")
+    driver = webdriver.Remote(os.environ["SELENIUM_URL"], options=options)
+    wait = WebDriverWait(driver, 25)
+    def element(selector):
+        return wait.until(ec.element_to_be_clickable(("css selector", selector)))
+    try:
+        driver.get(os.environ["APP_URL"].rstrip("/") + "/register")
+        uid = uuid.uuid4().hex
+        element("#name").send_keys("Lab Tester")
+        element("#email").send_keys(uid + "@example.com")
+        element("#password").send_keys("Lab!" + uid)
+        element(".auth-btn").click()
+        wait.until(ec.url_contains("/dashboard"))
+        wait.until(ec.element_to_be_clickable(("xpath", "//button[contains(.,'New Note')]"))).click()
+        title = "Verify " + uid[:8]
+        element('[placeholder="Note title..."]').send_keys(title)
+        element('[placeholder="Write your note here..."]').send_keys("Saved through Selenium")
+        element(".form-actions .btn-primary").click()
+        saved = ec.text_to_be_present_in_element(("tag name", "body"), title)
+        wait.until(saved)
+        driver.refresh()
+        wait.until(saved)
+        driver.save_screenshot("/artifacts/saved-note.png")
+    except Exception:
+        driver.save_screenshot("/artifacts/selenium-failure.png")
+        raise
+    finally:
+        driver.quit()
