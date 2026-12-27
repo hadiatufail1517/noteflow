@@ -1,61 +1,108 @@
 pipeline {
   agent any
-  triggers { githubPush() }
   options { timestamps(); disableConcurrentBuilds() }
-  environment {
-    REGISTRY = 'docker.io'
-    IMAGE_TAG = "${env.BUILD_NUMBER}"
+  triggers { githubPush() }
+  parameters {
+    string(name: 'REPOSITORY', defaultValue: '', description: 'Docker Hub namespace/noteflow')
+    booleanParam(name: 'CLEANUP', defaultValue: false, description: 'Delete disposable lab namespaces and data after verification')
+    string(name: 'VERIFY_MINUTES', defaultValue: '30')
   }
+  environment { COMPOSE_PROJECT_NAME = 'noteflowci' }
   stages {
-    stage('Checkout') {
-      steps { checkout scm; sh 'echo "Repository: $GIT_URL"; echo "Branch: $(git branch --show-current)"; git status --short --branch; git rev-parse --short HEAD' }
-    }
-    stage('Build and unit tests') {
+    stage('Code fetch') {
       steps {
-        sh 'docker compose build identity notes frontend'
-        sh 'docker compose run --rm --no-deps identity npm test'
+        checkout scm
+        sh 'echo "$GIT_URL $GIT_BRANCH"; git status -sb; git rev-parse HEAD; mkdir -p artifacts'
+      }
+    }
+    stage('Build services') {
+      steps { sh 'docker compose build identity notes frontend' }
+    }
+    stage('Unit tests') {
+      steps {
+        sh '''
+          docker compose run --name nf-unit-$BUILD_NUMBER --no-deps identity npm test || failed=1
+          docker cp nf-unit-$BUILD_NUMBER:/app/reports/unit/results.xml artifacts/unit.xml
+          test -z "$failed"
+        '''
+      }
+      post { always { junit 'artifacts/unit.xml' } }
+    }
+    stage('Tag images') {
+      steps {
+        script { if (!(params.REPOSITORY ==~ /[a-z0-9_-]+\/[a-z0-9_-]+/)) { error('Set Docker Hub repository') } }
+        sh 'for s in frontend notes identity; do docker tag noteflowci-$s "$REPOSITORY:$s-$BUILD_NUMBER"; done'
       }
     }
     stage('Functional tests') {
       steps {
-        sh 'docker compose --profile e2e up -d postgres identity notes frontend selenium'
-        sh 'docker compose --profile e2e run --rm functional'
+        sh '''
+          docker compose --profile e2e up --wait postgres identity notes frontend selenium
+          docker compose --profile e2e run --rm functional
+        '''
       }
-      post { always { archiveArtifacts allowEmptyArchive: true, artifacts: 'artifacts/**' } }
+      post { always { junit 'artifacts/selenium.xml' } }
     }
-    stage('Publish images') {
+    stage('Docker Hub') {
       steps {
-        withCredentials([usernamePassword(credentialsId: 'dockerhub-noteflow', usernameVariable: 'DOCKERHUB_USER', passwordVariable: 'DOCKERHUB_TOKEN')]) {
-          sh 'echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin'
-          sh 'docker build -t hadiatufail/noteflow-frontend:$IMAGE_TAG frontend'
-          sh 'docker build -t hadiatufail/noteflow-notes-api:$IMAGE_TAG backend'
-          sh 'docker build -t hadiatufail/noteflow-identity-api:$IMAGE_TAG backend'
-          sh 'docker push hadiatufail/noteflow-frontend:$IMAGE_TAG'
-          sh 'docker push hadiatufail/noteflow-notes-api:$IMAGE_TAG'
-          sh 'docker push hadiatufail/noteflow-identity-api:$IMAGE_TAG'
+        withCredentials([usernamePassword(credentialsId: 'dockerhub-noteflow', usernameVariable: 'DH_USER', passwordVariable: 'DH_TOKEN')]) {
+          sh '''
+            set +x
+            export DOCKER_CONFIG=$(mktemp -d)
+            trap 'rm -f "$DOCKER_CONFIG/config.json"; rmdir "$DOCKER_CONFIG"' EXIT
+            printf %s "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+            for s in frontend notes identity; do docker push "$REPOSITORY:$s-$BUILD_NUMBER"; done
+            kubectl apply -f k8s/00-namespaces.yaml
+            kubectl -n noteflow create secret generic registry --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson="$DOCKER_CONFIG/config.json" --dry-run=client -o yaml | kubectl apply -f -
+          '''
         }
       }
     }
-    stage('Deploy to Minikube') {
+    stage('Minikube deployment') {
       steps {
-        sh 'kubectl apply -f k8s/00-namespaces.yaml'
-        sh 'kubectl get secret noteflow-secrets -n noteflow'
-        sh 'kubectl get secret grafana-admin -n noteflow-monitoring'
-        sh 'kubectl apply -f k8s/'
-        sh 'kubectl set image deployment/noteflow-identity-api identity-api=hadiatufail/noteflow-identity-api:$IMAGE_TAG -n noteflow'
-        sh 'kubectl set image deployment/noteflow-notes-api notes-api=hadiatufail/noteflow-notes-api:$IMAGE_TAG -n noteflow'
-        sh 'kubectl set image deployment/noteflow-frontend frontend=hadiatufail/noteflow-frontend:$IMAGE_TAG -n noteflow'
-        sh 'kubectl rollout status deployment/noteflow-identity-api -n noteflow --timeout=180s'
-        sh 'kubectl rollout status deployment/noteflow-notes-api -n noteflow --timeout=180s'
-        sh 'kubectl rollout status deployment/noteflow-frontend -n noteflow --timeout=180s'
-        sh 'kubectl get pods,svc,hpa -n noteflow'
+        sh '''
+          set +x
+          kubectl -n noteflow get secret noteflow-secrets || kubectl -n noteflow create secret generic noteflow-secrets --from-literal=POSTGRES_PASSWORD=$(openssl rand -hex 20) --from-literal=AUTH_SECRET=$(openssl rand -hex 36) --from-literal=LLM_API_KEY=''
+          kubectl apply -f k8s/01-app-config.yaml -f k8s/02-database.yaml
+          kubectl -n noteflow rollout status deploy/postgres --timeout=180s
+          for file in k8s/03* k8s/04*; do
+            sed -e "s|hadiatufail/noteflow-identity-api:latest|$REPOSITORY:identity-$BUILD_NUMBER|" -e "s|hadiatufail/noteflow-notes-api:latest|$REPOSITORY:notes-$BUILD_NUMBER|" -e "s|hadiatufail/noteflow-frontend:latest|$REPOSITORY:frontend-$BUILD_NUMBER|" -e '/^      containers:/i\\      imagePullSecrets: [{ name: registry }]' "$file" | kubectl apply -f -
+          done
+          for d in identity-api notes-api frontend; do kubectl -n noteflow rollout status deploy/noteflow-$d --timeout=240s; done
+          kubectl -n noteflow get pods,svc,pvc,hpa
+        '''
+      }
+    }
+    stage('Monitoring') {
+      steps {
+        sh '''
+          set +x
+          kubectl -n noteflow-monitoring get secret grafana-admin || kubectl -n noteflow-monitoring create secret generic grafana-admin --from-literal=password=$(openssl rand -hex 16)
+          kubectl apply -f k8s/05-monitoring.yaml
+          for d in grafana prometheus kube-state-metrics; do kubectl -n noteflow-monitoring rollout status deploy/$d --timeout=240s; done
+        '''
+      }
+    }
+    stage('Delayed lab cleanup') {
+      when { expression { params.CLEANUP } }
+      steps {
+        sleep time: params.VERIFY_MINUTES.toInteger(), unit: 'MINUTES'
+        sh '''
+          kubectl delete -f k8s/05-monitoring.yaml --ignore-not-found
+          kubectl delete -f k8s/00-namespaces.yaml --ignore-not-found
+        '''
       }
     }
   }
   post {
     always {
-      sh 'docker compose --profile e2e ps -a; docker compose --profile e2e logs --no-color frontend || true'
-      sh 'docker compose --profile e2e down --remove-orphans || true'
+      archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
+      sh '''
+        docker rm -f nf-unit-$BUILD_NUMBER || true
+        docker compose --profile e2e down -v --remove-orphans --rmi local
+        for s in frontend notes identity; do docker image rm "$REPOSITORY:$s-$BUILD_NUMBER" || true; done
+      '''
     }
   }
 }
+
