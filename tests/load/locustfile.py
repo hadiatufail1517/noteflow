@@ -1,16 +1,19 @@
+from uuid import uuid4
 from locust import HttpUser, between, task
+from locust.exception import StopUser
 
-class NoteflowUser(HttpUser):
-    wait_time = between(0.1, 0.5)
 
-    @task(4)
-    def health(self):
-        self.client.get('/health', name='/health')
+class NotesUser(HttpUser):
+    wait_time = between(0.05, 0.2)
 
-    @task(1)
-    def login_validation(self):
-        # Intentionally invalid user: exercises the identity route without creating data.
-        self.client.post('/api/auth/login', json={
-            'email': 'load-test-user-does-not-exist@example.invalid',
-            'password': 'not-a-real-password'
-        }, name='/api/auth/login (invalid user)')
+    def on_start(self):
+        uid = uuid4().hex
+        response = self.client.post("/api/auth/register", json={
+            "name": "Load test", "email": uid + "@example.com", "password": "Lab!" + uid})
+        if response.status_code != 201:
+            raise StopUser()
+        self.client.headers.update({"Authorization": "Bearer " + response.json()["token"]})
+
+    @task
+    def list_notes(self):
+        self.client.get("/api/notes")
