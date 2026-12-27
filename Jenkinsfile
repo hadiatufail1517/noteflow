@@ -29,6 +29,34 @@ pipeline {
       }
       post { always { junit 'artifacts/unit.xml' } }
     }
+    stage('Frontend unit tests') {
+      steps {
+        sh '''
+          docker run --rm -i -v "$WORKSPACE/frontend/src/utils/localStorage.js:/tmp/storage.mjs:ro" noteflowci-identity sh -e > artifacts/frontend.xml <<'SHELL'
+cd /tmp
+cat > storage.test.mjs <<'TEST'
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LS } from './storage.mjs';
+const data = new Map();
+globalThis.localStorage = { getItem: k => data.get(k), setItem: (k,v) => data.set(k,v), removeItem: k => data.delete(k) };
+test('frontend saves and removes a draft', () => {
+  assert.equal(LS.set('draft', {title:'Lab'}), true);
+  assert.deepEqual(LS.get('draft'), {title:'Lab'});
+  LS.remove('draft');
+  assert.equal(LS.get('draft'), null);
+});
+test('frontend recovers from corrupt storage', () => {
+  data.set('draft', '{');
+  assert.equal(LS.get('draft','empty'), 'empty');
+});
+TEST
+node --test --test-reporter=junit storage.test.mjs
+SHELL
+        '''
+      }
+      post { always { junit 'artifacts/frontend.xml' } }
+    }
     stage('Tag images') {
       steps {
         script { if (!(params.REPOSITORY ==~ /[a-z0-9_-]+\/[a-z0-9_-]+/)) { error('Set Docker Hub repository') } }
