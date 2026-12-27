@@ -7,16 +7,16 @@ const port = Number(process.env.PORT || 5000);
 const app = createApp(role);
 
 async function start() {
-  if (role === 'identity') {
-    await sequelize.authenticate();
-    await sequelize.sync();
-  } else {
-    let connected = false;
-    for (let attempt = 0; attempt < 30 && !connected; attempt += 1) {
-      try { await sequelize.authenticate(); connected = true; }
-      catch (err) { if (attempt === 29) throw err; await new Promise(resolve => setTimeout(resolve, 2000)); }
+  for (let attempt = 1; attempt <= 30; attempt++) {
+    try {
+      await sequelize.authenticate();
+      break;
+    } catch (error) {
+      if (attempt === 30) throw error;
+      await new Promise(resolve => setTimeout(resolve, 2000));
     }
   }
+  if (role === 'identity') await sequelize.sync();
   app.listen(port, '0.0.0.0', () => console.log(`${role} service listening on ${port}`));
 }
 
